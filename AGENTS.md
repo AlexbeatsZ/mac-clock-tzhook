@@ -7,7 +7,8 @@
 - 单文件 `tzhook.sh`（set/reset/status/watch），macOS 26.6.2 Apple Silicon 实测：菜单栏时钟随 set/reset 立即切换。
 - 本机 SIP 为自定义配置（Filesystem/Debugging/NVRAM 保护关闭）。
 - 状态文件 `.state`（当前时区）、`.pid.<进程>`（上次设置时的 pid）在项目目录内，已 gitignore。
-- 未做：开机自启（LaunchAgent 跑 `watch`，需用户同意后安装）；小组件扩展进程（如 WorldClockWidget）未注入，「数字时钟」小组件仍按自身城市设置显示。
+- 自启：`~/Library/LaunchAgents/io.github.alexbeatsz.tzhook.plist`（仓库内副本 `launchagent.plist`，路径写死本机项目目录）跑 `watch`，日志 `watch.log`。卸载：`launchctl bootout gui/501/io.github.alexbeatsz.tzhook` 并删除该 plist。
+- 未做：小组件扩展进程（如 WorldClockWidget）未注入，「数字时钟」小组件仍按自身城市设置显示。
 
 ## Build / Run / Test
 - 无需构建。验证：`./tzhook.sh set Europe/London` 后读菜单栏时钟（AX `com.apple.menuextra.clock` 的 AXValue）应为伦敦时间；`reset` 后恢复。
