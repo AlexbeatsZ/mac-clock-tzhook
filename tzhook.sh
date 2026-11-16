@@ -1,10 +1,10 @@
 #!/bin/bash
-# tzhook: 只改「控制中心」(菜单栏时钟) 和「通知中心」(通知、小组件宿主) 进程内的显示时区，不改系统时区。
+# tzhook: 只改「控制中心」(菜单栏时钟) 、「通知中心」(通知、小组件宿主) 和「日历」进程内的显示时区，不改系统时区。
 # 原理：用 lldb 附加到进程，调用 +[NSTimeZone setDefaultTimeZone:]。需要 SIP 关闭 Debugging Restrictions，且装有 Xcode。
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 STATE="$DIR/.state"
-TARGETS=(ControlCenter NotificationCenter)
+TARGETS=(ControlCenter NotificationCenter Calendar)
 
 apply_one() { # <process name> <zone or empty>
   local pid; pid=$(pgrep -x "$1" | head -1) || true
