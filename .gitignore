@@ -1,3 +1,7 @@
 .state
 .pid.*
+.pids.json
+.pids.json.tmp
+.inject.lock
 watch.log
+__pycache__/
