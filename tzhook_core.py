@@ -67,7 +67,10 @@ KNOWN_WIDGET_EXT_IDS: Dict[str, str] = {
 
 def log(msg: str) -> None:
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
-    print(f"[{ts}] {msg}", flush=True)
+    try:
+        print(f"[{ts}] {msg}", flush=True)
+    except BrokenPipeError:
+        pass
 
 
 def validate_zone(zone: str) -> bool:
@@ -322,7 +325,7 @@ def wake_widget_pids(chronod_pid: int, pids: Sequence[int]) -> bool:
     expr = " ".join(parts) + " @[ " + ", ".join(rets) + " ]"
     rc, out, _ = run_lldb(chronod_pid, [f"expr -l objc -O -- {expr}"], timeout=15.0)
     has_err = any(l.lstrip().startswith("error:") for l in out.splitlines())
-    return rc == 0 and not has_err and "<__NSArray" in out
+    return rc == 0 and not has_err and "Array" in out
 
 
 def reload_widget_timelines(nc_pid: int, widgets: Sequence[Tuple[str, str]]) -> bool:
@@ -343,7 +346,7 @@ def reload_widget_timelines(nc_pid: int, widgets: Sequence[Tuple[str, str]]) -> 
     expr = " ".join(parts) + " @[ " + ", ".join(rets) + " ]"
     rc, out, _ = run_lldb(nc_pid, [f"expr -l objc -O -- {expr}"], timeout=15.0)
     has_err = any(l.lstrip().startswith("error:") for l in out.splitlines())
-    return rc == 0 and not has_err and "<__NSArray" in out
+    return rc == 0 and not has_err and "Array" in out
 
 
 def select_targets(procs: Sequence[ProcInfo], configured_widgets: Sequence[Tuple[str, str]]) -> Tuple[List[ProcInfo], List[ProcInfo]]:
@@ -398,8 +401,8 @@ def apply_all(zone: str, only_changed: bool = False, retry_state: Optional[Dict[
         def needs_apply(p: ProcInfo) -> bool:
             if not only_changed:
                 return True
-            entry = pids_state.get(p.name)
-            if entry and entry.get("pid") == str(p.pid) and entry.get("zone") == zone_key:
+            entry = pids_state.get(str(p.pid))
+            if entry and entry.get("name") == p.name and entry.get("zone") == zone_key:
                 return False
             if retry_state is not None and p.pid in retry_state:
                 count, last_ts = retry_state[p.pid]
@@ -426,7 +429,7 @@ def apply_all(zone: str, only_changed: bool = False, retry_state: Optional[Dict[
             status_tag = detail if ok else f"FAIL ({detail})"
             log(f"{p.name} (pid {p.pid}): {status_tag}")
             if ok:
-                pids_state[p.name] = {"pid": str(p.pid), "zone": zone_key}
+                pids_state[str(p.pid)] = {"name": p.name, "zone": zone_key}
                 if retry_state is not None:
                     retry_state.pop(p.pid, None)
                 if p.name in ("NotificationCenter", "chronod"):
@@ -451,7 +454,7 @@ def apply_all(zone: str, only_changed: bool = False, retry_state: Optional[Dict[
                     status_tag = detail if ok else f"FAIL ({detail})"
                     log(f"{p.name} (pid {p.pid}) [widget]: {status_tag}")
                     if ok:
-                        pids_state[p.name] = {"pid": str(p.pid), "zone": zone_key}
+                        pids_state[str(p.pid)] = {"name": p.name, "zone": zone_key}
                         if retry_state is not None:
                             retry_state.pop(p.pid, None)
                         reloaded_needed = True
@@ -475,9 +478,11 @@ def apply_all(zone: str, only_changed: bool = False, retry_state: Optional[Dict[
                 ok_reload = reload_widget_timelines(nc_pid, to_reload)
                 log(f"widgets reload ({len(to_reload)}): {'ok' if ok_reload else 'failed'}")
 
-        # Prune stale retry entries for exited PIDs
+        # Prune stale entries for exited PIDs
+        alive_pids = {p.pid for p in procs}
+        alive_pid_strs = {str(pid) for pid in alive_pids}
+        pids_state = {k: v for k, v in pids_state.items() if k in alive_pid_strs}
         if retry_state is not None:
-            alive_pids = {p.pid for p in procs}
             for dead_pid in list(retry_state.keys()):
                 if dead_pid not in alive_pids:
                     retry_state.pop(dead_pid, None)
@@ -505,25 +510,18 @@ def cmd_reset() -> int:
     return apply_all("", only_changed=False)
 
 
-def cmd_watch() -> int:
-    retry_state: Dict[int, Tuple[int, float]] = {}
-    last_plist_mtime: float = 0.0
-    log("tzhook watch started")
-    while True:
-        try:
-            zone = read_state()
-            if zone and validate_zone(zone):
-                apply_all(zone, only_changed=True, retry_state=retry_state)
-                # If user adds/edits Desktop or NotificationCenter widgets, reload once plist changes.
-                if NC_WIDGET_PLIST.exists():
-                    mtime = NC_WIDGET_PLIST.stat().st_mtime
-                    if last_plist_mtime and mtime != last_plist_mtime:
-                        time.sleep(1.0)
-                        apply_all(zone, only_changed=True, retry_state=retry_state)
-                    last_plist_mtime = mtime
-        except Exception as exc:
-            log(f"watch error: {exc}")
-        time.sleep(2.0)
+def cmd_sync() -> int:
+    """One-shot event-driven sync called by tzhook-watch; prints TRACKED_PIDS for kqueue monitoring."""
+    zone = read_state()
+    rc = 0
+    if zone and validate_zone(zone):
+        rc = apply_all(zone, only_changed=True)
+    procs = scan_user_processes()
+    configured = discover_configured_widgets()
+    direct_procs, widget_procs = select_targets(procs, configured)
+    tracked = sorted({p.pid for p in (direct_procs + widget_procs)})
+    print("TRACKED_PIDS:" + ",".join(str(pid) for pid in tracked), flush=True)
+    return rc
 
 
 def cmd_status(verify: bool = False) -> int:
@@ -540,8 +538,8 @@ def cmd_status(verify: bool = False) -> int:
 
     print(f"运行中的直接目标 ({len(direct_procs)}):")
     for p in direct_procs:
-        st = pids_state.get(p.name, {})
-        synced = st.get("pid") == str(p.pid) and st.get("zone") == zone_key
+        st = pids_state.get(str(p.pid), {})
+        synced = st.get("name") == p.name and st.get("zone") == zone_key
         mark = "ok" if synced else "pending"
         extra = ""
         if verify:
@@ -556,8 +554,8 @@ def cmd_status(verify: bool = False) -> int:
 
     print(f"运行中的小组件扩展 ({len(widget_procs)}):")
     for p in widget_procs:
-        st = pids_state.get(p.name, {})
-        synced = st.get("pid") == str(p.pid) and st.get("zone") == zone_key
+        st = pids_state.get(str(p.pid), {})
+        synced = st.get("name") == p.name and st.get("zone") == zone_key
         mark = "ok" if synced else "pending"
         print(f"  - {p.name} (pid {p.pid}): {mark}")
 
@@ -576,11 +574,11 @@ def main(argv: Sequence[str]) -> int:
         return cmd_set(argv[2])
     if cmd == "reset":
         return cmd_reset()
-    if cmd == "watch":
-        return cmd_watch()
+    if cmd == "sync":
+        return cmd_sync()
     if cmd == "status":
         return cmd_status(verify=("--verify" in argv[2:]))
-    print("用法: tzhook.sh set <时区>|reset|watch|status [--verify]", file=sys.stderr)
+    print("用法: tzhook.sh set <时区>|reset|watch|sync|status [--verify]", file=sys.stderr)
     return 1
 
 

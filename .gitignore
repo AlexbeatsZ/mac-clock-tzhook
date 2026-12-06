@@ -4,4 +4,5 @@
 .pids.json.tmp
 .inject.lock
 watch.log
+tzhook-watch
 __pycache__/
