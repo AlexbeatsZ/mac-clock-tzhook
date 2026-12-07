@@ -1,9 +1,10 @@
 # tzhook — AGENTS
 
 ## Goal
-类似 Windhawk 时钟 Hook：只改 macOS 菜单栏、通知中心（含日历/提醒通知生成）、桌面与通知中心小组件、Dock 及原生时间类 App 的**显示**时区，不改系统时区（`/etc/localtime` 与终端/普通程序保持系统时区）。
+类似 Windhawk 时钟 Hook：只改 macOS 菜单栏、通知中心（含日历/提醒通知生成）、桌面与通知中心小组件及原生时间类 App（不含 `Dock` 进程） 的**显示**时区，不改系统时区（`/etc/localtime` 与终端/普通程序保持系统时区）。
 
 ## Current State
+- 2026-12-07：移除 `Dock` 注入目标（`tzhook_core.py` 与 `tzhook-watch.swift`），直接目标降为 15 个；原因见 Durable Lessons。
 - 2026-12-06 v0.3.1：加固防停顿（`T` 状态）保护并修复静态小组件误匹配第三方同名扩展。
   - `run_lldb` 改为 `stdin=DEVNULL` 并在 `finally` 及 `SIGTERM`/`SIGINT` 退出路径中检查目标进程状态，若残留 `T`（`SIGSTOP`）立即 `SIGCONT` 恢复；`apply_all` 每次同步也会自检并恢复处于 `T` 状态的直接目标；`tzhook-watch` 增加 `SIGTERM` 优雅回收子进程 `sync`；静态小组件扩展限制为 `/System/` 路径，避免误匹配 Microsoft Outlook 同名 `CalendarWidgetExtension`。
 - 2026-12-06 v0.3.0：**零轮询事件驱动**重构（`tzhook-watch.swift` + `tzhook_core.py` + `tzhook.sh`）。
@@ -43,3 +44,4 @@
 - 无特权用户进程调用 `RBSProcessMonitor` 无法读取其他进程状态（需 `com.apple.runningboard.process-state`），因此采用 `NSWorkspace` + `kqueue(EVFILT_PROC, NOTE_EXIT)` + `kqueue(EVFILT_VNODE)` 组合实现零轮询事件驱动。
 - Calendar 主窗口仍建议保留原生「时区支持」并选台北（`lastViewsTimeZone=Asia/Taipei`），该设置独立持久化，`reset` 不会清除。
 - `launchctl setenv TZ` 不会传给 ControlCenter 且会污染普通用户进程，此路不通。
+- **不要注入 App 启动器进程（`Dock`）**：注入的 `setenv("TZ")` 会随 LaunchServices 启动请求带进新 App 的 launchd job 环境（`launchctl print gui/501/application.<bundle>...` 可见 `TZ =>`），从 Dock 打开的 App（如 Claude 及其子 shell）全部变成目标时区，违背"普通程序保持系统时区"。排查时 `launchctl getenv TZ` 为空、`ps eww` 看不到 Dock 运行期 setenv，容易误判。`open -a` 从带 TZ 的 shell 启动不会传递 TZ。

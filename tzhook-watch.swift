@@ -20,7 +20,6 @@ let watchedLaunchNames: Set<String> = [
     "NotificationCenter",
     "chronod",
     "UserNotificationCenter",
-    "Dock",
     "com.apple.dock.extra",
     "Calendar",
     "Clock",

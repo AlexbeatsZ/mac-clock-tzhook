@@ -1,6 +1,6 @@
 # tzhook
 
-只改 macOS 菜单栏时钟、通知中心（含日历/提醒通知）、桌面与通知中心小组件、Dock 及苹果原生时间类 App **显示**用的时区，不改系统时区（终端与普通程序保持系统原时区）。
+只改 macOS 菜单栏时钟、通知中心（含日历/提醒通知）、桌面与通知中心小组件及苹果原生时间类 App **显示**用的时区，不改系统时区（终端与普通程序保持系统原时区）。
 
 ```bash
 ./tzhook.sh set Asia/Taipei   # 设置并立即刷新所有目标与小组件时间线
@@ -14,7 +14,9 @@
 - **菜单栏与控制中心**：`ControlCenter`、`com.apple.weather.menu`
 - **通知中心与通知生成**：`NotificationCenter`、`usernotificationsd`、`UserNotificationCenter`、`calaccessd`（日历通知时间与图标日期）、`CalendarNotificationContentExtension_OSX`、`remindd`、`mobiletimerd`
 - **桌面与通知中心小组件**：`chronod`、`WorldClockWidget`、`CalendarWidgetExtension`、`WeatherWidget`、`RemindersWidgetExtension`、`ScreenTimeWidgetExtension`、`StocksWidget`，以及从 `com.apple.notificationcenterui.plist` 动态发现的任意已配置小组件扩展
-- **Dock 与原生时间类 App**：`Dock`、`com.apple.dock.extra`、`Calendar`、`Clock`、`Reminders`、`Weather`
+- **Dock 辅助与原生时间类 App**：`com.apple.dock.extra`、`Calendar`、`Clock`、`Reminders`、`Weather`
+
+> 不注入 `Dock` 进程本身：Dock 是 App 启动器，注入的 `TZ` 环境变量会被从 Dock 打开的 App 继承（如 Claude 及其终端都变成目标时区）。代价是 Dock 上日历/时钟图标按系统时区显示。
 
 ## 原理
 1. **全链路时区注入**：用 `lldb` 附加到目标进程，依次执行 `setenv("TZ", ...)`、`tzset()`、`CFTimeZoneResetSystem()`、`[NSTimeZone resetSystemTimeZone]`、`[NSTimeZone setDefaultTimeZone:...]`，并派发进程内 `NSSystemTimeZoneDidChangeNotification` 与 `NSCalendarDayChangedNotification`，同时覆盖 Swift `TimeZone.current`、Foundation/CoreFoundation 与 C 标准库。

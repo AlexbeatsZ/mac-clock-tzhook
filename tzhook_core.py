@@ -35,7 +35,6 @@ DIRECT_TARGETS: Tuple[str, ...] = (
     "CalendarNotificationContentExtension_OSX",
     "remindd",
     "mobiletimerd",
-    "Dock",
     "com.apple.dock.extra",
     "com.apple.weather.menu",
     "Calendar",
