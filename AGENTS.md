@@ -4,6 +4,8 @@
 类似 Windhawk 时钟 Hook：只改 macOS 菜单栏、通知中心（含日历/提醒通知生成）、桌面与通知中心小组件、Dock 及原生时间类 App 的**显示**时区，不改系统时区（`/etc/localtime` 与终端/普通程序保持系统时区）。
 
 ## Current State
+- 2026-12-06 v0.3.1：加固防停顿（`T` 状态）保护并修复静态小组件误匹配第三方同名扩展。
+  - `run_lldb` 改为 `stdin=DEVNULL` 并在 `finally` 及 `SIGTERM`/`SIGINT` 退出路径中检查目标进程状态，若残留 `T`（`SIGSTOP`）立即 `SIGCONT` 恢复；`apply_all` 每次同步也会自检并恢复处于 `T` 状态的直接目标；`tzhook-watch` 增加 `SIGTERM` 优雅回收子进程 `sync`；静态小组件扩展限制为 `/System/` 路径，避免误匹配 Microsoft Outlook 同名 `CalendarWidgetExtension`。
 - 2026-12-06 v0.3.0：**零轮询事件驱动**重构（`tzhook-watch.swift` + `tzhook_core.py` + `tzhook.sh`）。
   - 彻底移除定时轮询循环：原生 Swift 无头守护程序 `tzhook-watch`（以 `Local Development Code Signing` + 固定 identifier `io.github.alexbeatsz.tzhook-watch` 签名，`NSApplication.setActivationPolicy(.prohibited)` 无 Dock 图标）仅响应内核与系统框架事件，空闲时 100% 阻塞在 `CFRunLoop`/`kqueue` 上，0% CPU、0 定时唤醒：
     1. `NSWorkspace.didLaunchApplicationNotification`：监听 `ControlCenter`/`NotificationCenter`/`chronod`/`Dock`/`com.apple.dock.extra`/`UserNotificationCenter` 及 `Calendar`/`Clock`/`Reminders`/`Weather` 启动；无关 App 启动直接过滤忽略。

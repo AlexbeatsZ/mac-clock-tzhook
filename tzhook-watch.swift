@@ -47,8 +47,10 @@ final class Watcher {
     private var pendingWork: DispatchWorkItem?
     private var isSyncing = false
     private var needsResync = false
+    private var activeSyncProcess: Process?
     private var lastStateContent: String = ""
     private var lastWidgetsData: [Data] = []
+    private var termSource: DispatchSourceSignal?
 
     func log(_ msg: String) {
         let df = DateFormatter()
@@ -61,6 +63,7 @@ final class Watcher {
         lastStateContent = readStateContent()
         lastWidgetsData = readWidgetsInstances()
 
+        setupSignalHandlers()
         setupWorkspaceObservers()
         setupDirectoryWatch(url: scriptDir) { [weak self] in
             self?.handleStateDirChange()
@@ -86,6 +89,20 @@ final class Watcher {
             return []
         }
         return instances
+    }
+
+    private func setupSignalHandlers() {
+        signal(SIGTERM, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        src.setEventHandler { [weak self] in
+            if let proc = self?.activeSyncProcess, proc.isRunning {
+                proc.terminate()
+                proc.waitUntilExit()
+            }
+            exit(0)
+        }
+        src.resume()
+        termSource = src
     }
 
     private func setupWorkspaceObservers() {
@@ -210,9 +227,12 @@ final class Watcher {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         proc.arguments = [coreScript, "sync"]
+        proc.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.standardError
+        activeSyncProcess = proc
+        defer { activeSyncProcess = nil }
 
         var trackedPids: Set<pid_t> = []
         var buffer = ""

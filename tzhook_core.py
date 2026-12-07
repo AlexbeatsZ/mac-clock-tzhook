@@ -238,21 +238,86 @@ def objc_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def run_lldb(pid: int, commands: Sequence[str], timeout: float = 15.0) -> Tuple[int, str, str]:
+def process_stat(pid: int) -> str:
+    res = subprocess.run(
+        ["/bin/ps", "-o", "stat=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.stdout.strip()
+
+
+def ensure_not_stopped(pid: int, name: str = "") -> None:
+    """If a target process was left in T (SIGSTOPped) state, immediately resume it with SIGCONT."""
+    st = process_stat(pid)
+    if "T" in st:
+        try:
+            os.kill(pid, signal.SIGCONT)
+            log(f"recovered stopped process {name or pid} (pid {pid}, stat={st}) via SIGCONT")
+        except OSError:
+            pass
+
+
+_active_target_pid: Optional[int] = None
+_active_lldb_proc: Optional[subprocess.Popen] = None
+
+
+def _handle_term(signum, frame) -> None:
+    proc = _active_lldb_proc
+    pid = _active_target_pid
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=3.0)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    if pid is not None:
+        ensure_not_stopped(pid)
+    sys.exit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, _handle_term)
+signal.signal(signal.SIGINT, _handle_term)
+
+
+def run_lldb(pid: int, commands: Sequence[str], timeout: float = 15.0, ensure_running: bool = True) -> Tuple[int, str, str]:
+    global _active_target_pid, _active_lldb_proc
     args = [LLDB_BIN, "--batch", "-p", str(pid)]
     for cmd in commands:
         args.extend(["-o", cmd])
     args.extend(["-o", "detach"])
+    _active_target_pid = pid
+    proc = subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    _active_lldb_proc = proc
     try:
-        res = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        return res.returncode, res.stdout, res.stderr
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err
     except subprocess.TimeoutExpired:
-        # Ensure we never leave a system process stopped in SIGSTOP after lldb timeout.
         try:
-            os.kill(pid, signal.SIGCONT)
-        except OSError:
-            pass
+            proc.terminate()
+            proc.communicate(timeout=2.0)
+        except Exception:
+            try:
+                proc.kill()
+                proc.communicate(timeout=1.0)
+            except Exception:
+                pass
         return -1, "TIMEOUT", ""
+    finally:
+        _active_lldb_proc = None
+        _active_target_pid = None
+        if ensure_running:
+            ensure_not_stopped(pid)
 
 
 def inject_process(name: str, pid: int, zone: str, timeout: float = 15.0) -> Tuple[bool, str]:
@@ -372,7 +437,8 @@ def select_targets(procs: Sequence[ProcInfo], configured_widgets: Sequence[Tuple
 
     for name in STATIC_WIDGET_TARGETS:
         for p in by_name.get(name, []):
-            if p.pid not in seen_pids:
+            # Match Apple system widget extensions only (avoid unrelated 3rd-party same-basename appexes like Outlook).
+            if p.pid not in seen_pids and p.comm.startswith("/System/"):
                 seen_pids.add(p.pid)
                 widgets.append(p)
 
@@ -394,6 +460,9 @@ def apply_all(zone: str, only_changed: bool = False, retry_state: Optional[Dict[
         procs = scan_user_processes()
         configured_widgets = discover_configured_widgets()
         direct_procs, widget_procs = select_targets(procs, configured_widgets)
+        # Self-heal any direct UI/daemon target accidentally left in T (stopped) state.
+        for p in direct_procs:
+            ensure_not_stopped(p.pid, p.name)
         pids_state = load_pids_state()
         now = time.time()
         zone_key = zone or "__SYSTEM__"
